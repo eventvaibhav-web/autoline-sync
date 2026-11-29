@@ -623,6 +623,7 @@ $('scrim').onclick = () => document.body.classList.remove('nav-open');
 
 // ---------- status ----------
 let S = null;
+let wasRunning = false;
 let pFilter = 'all';
 let pLimit = 200;
 let pLoc = 'all';
@@ -636,6 +637,8 @@ async function refresh() {
     setHtml('sideStatus', '<div><span class="dot bad"></span>' + esc(s.error) + '</div>');
     return;
   }
+  if (wasRunning && !s.running) { toast('Sync complete'); if (tab === 'ac') loadAcPairs(); }
+  wasRunning = !!s.running;
   S = s;
   const c = s.config;
   const initials = s.user ? s.user.slice(0, 2).toUpperCase() : '';
@@ -1143,7 +1146,7 @@ let ticking = false;
 async function tick() {
   if (ticking) return;
   ticking = true;
-  try { await refresh(); if (tab === 'logs') await loadLogs(false); if (tab === 'alerts') await loadAlerts(false); } catch (e) { console.error(e); }
+  try { await refresh(); if (tab === 'logs') await loadLogs(false); if (tab === 'alerts') await loadAlerts(false); if (tab === 'ac') await loadAcPairs(); } catch (e) { console.error(e); }
   ticking = false;
 }
 setHtml('parts', skRows(9, 8));
@@ -1155,8 +1158,7 @@ setHtml('syncChart', '<div class="chartcard"><span class="sk" style="width:168px
 setHtml('pkChart', '<div class="bars"><span class="sk w80"></span><span class="sk w60"></span><span class="sk w40"></span></div>');
 setHtml('reportList', '<table><tbody>' + skRows(2, 3) + '</tbody></table>');
 showTab(tab);
-tick();
-setInterval(tick, 10000);
+(function loop() { tick().finally(() => setTimeout(loop, (S && S.running) ? 3000 : 10000)); })();
 </script>
 </body>
 </html>
