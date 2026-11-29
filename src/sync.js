@@ -716,6 +716,26 @@ async function runSync({ mode = 'scheduled', onlySku = null, trigger = 'schedule
     }
   }
 
+  // ---------- Autoline "reachable but empty" (session expired / maintenance) ----------
+  // Autoline answered (no connection error) but returned no data for ANY product. This means the
+  // session (AUTOLINE_SESSION_ID) is invalid, or Autoline is down (e.g. nightly maintenance). Nothing
+  // was changed in Shopify - every product simply skipped. Flag it and email once, never silently.
+  const foundCount = (summary.changed || 0) + (summary.unchanged || 0);
+  if (!onlySku && !summary.fatal && ctx.autolineFail === 0 && summary.total > 5 && foundCount === 0) {
+    summary.fatal = `Autoline returned no data for all ${summary.total} products - the Autoline session is expired or Autoline is down. Nothing was changed in Shopify.`;
+    if (!state.emptyAlertSent) {
+      await alert('autoline_session_down',
+        `Autoline is reachable but returned SUCCESS with EMPTY data for all ${summary.total} products. ` +
+        `Most likely the Autoline session (AUTOLINE_SESSION_ID) has expired, or Autoline is temporarily down (for example nightly maintenance). ` +
+        `No stock or price was changed in Shopify - all products were skipped. ` +
+        `Please check the Autoline session / availability, then run a sync again once Autoline is back.`,
+        { products: summary.total, mode }, { force: true });
+      state.emptyAlertSent = true;
+    }
+  } else if (foundCount > 0) {
+    state.emptyAlertSent = false;
+  }
+
   // ---------- Business report ----------
   const counts = {};
   for (const r of ctx.report) counts[r.type] = (counts[r.type] || 0) + 1;
