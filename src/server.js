@@ -66,8 +66,10 @@ setInterval(async () => {
   const { date, hhmm } = localParts(config.sync.timezone);
   const state = loadState();
   if (config.sync.autoSync && hhmm >= config.sync.reconciliationTime && state.lastReconciliationDate !== date && !isRunning()) {
-    const s = await runSync({ mode: 'reconciliation', trigger: 'nightly' }).catch((e) => ({ skipped: true, error: e.message }));
-    if (!s.skipped) {
+    const s = await runSync({ mode: 'reconciliation', trigger: 'nightly' }).catch((e) => ({ aborted: true, error: e.message }));
+    // Mark today done unless the run threw. NOTE: summary.skipped is a COUNT, not a boolean -
+    // do not test s.skipped here or reconciliation re-fires every minute.
+    if (!s.aborted) {
       const st = loadState();
       st.lastReconciliationDate = date;
       require('./sync').saveState(st);
