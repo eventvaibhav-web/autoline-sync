@@ -136,19 +136,22 @@ function baseKey(item, v, ctx) {
   if (v.product.franchiseCode) return { partNumber: v.product.franchiseCode + sku, via: 'product_metafield', code: v.product.franchiseCode };
   const codes = [...((ctx.franchise || {})[normBrand(v.product.vendor)] || [])];
   if (codes.length === 1) return { partNumber: codes[0] + sku, via: 'brand', code: codes[0] };
-  return {
-    partNumber: null,
-    reason: codes.length > 1
-      ? `brand "${v.product.vendor}" has several codes (${codes.join(', ')}); set autoline.franchise_code on the product`
-      : `no franchise code for brand "${v.product.vendor || '(empty)'}"`,
-  };
+  if (codes.length > 1) {
+    // Multi-code brand (e.g. Toshiba = TA|TH|TV). We can't tell the category from the vendor alone,
+    // so leave the part number unresolved and carry the candidate codes; the sync tries each in Autoline.
+    const skuU = String(sku || '').trim().toUpperCase();
+    if (skuU) return { partNumber: null, multiCodes: codes, sku: skuU, via: 'brand', reason: `brand "${v.product.vendor}" has codes ${codes.join(', ')}; none of them matched in Autoline` };
+    return { partNumber: null, reason: `brand "${v.product.vendor}" has several codes (${codes.join(', ')}) and the SKU is empty` };
+  }
+  return { partNumber: null, reason: `no franchise code for brand "${v.product.vendor || '(empty)'}"` };
 }
 
 // Split AC sold as one product (agreed with Almoayyed): a product tagged INSTALLATION_TAG whose Autoline key ends
 // with "-I" (indoor) is combined with the matching "-O" (outdoor) part; ZZCARR is added in the price step.
 // A full "INDOOR+OUTDOOR" value in variant metafield autoline.part_number always wins.
-function resolveKey(item, v, ctx) {
-  const key = baseKey(item, v, ctx);
+// Apply bundle / AC-pair / installation enhancements once a base part number is known.
+// Shared by resolveKey and by the multi-code (Toshiba) resolution, so both get the same AC handling.
+function enhanceKey(key, v, ctx) {
   if (!key.partNumber) return key;
   // Combined product: parts given explicitly (e.g. autoline.part_number = "A+B+C"). Always honoured.
   if (key.partNumber.includes('+')) return { ...key, bundle: true, combined: true };
@@ -164,6 +167,11 @@ function resolveKey(item, v, ctx) {
     return { ...key, partNumber: `${pn}+${pn.slice(0, -2)}-${pn.slice(-1) === 'i' ? 'o' : 'O'}`, via: `${key.via} + outdoor`, bundle: true };
   }
   return key;
+}
+function resolveKey(item, v, ctx) {
+  const key = baseKey(item, v, ctx);
+  if (!key.partNumber) return key; // may carry multiCodes (resolved later against Autoline)
+  return enhanceKey(key, v, ctx);
 }
 
 // ---------- Helpers ----------
@@ -333,6 +341,22 @@ async function processPart(item, state, ctx) {
 
   // 2) Autoline key (franchise code + SKU)
   const key = resolveKey(item, v, ctx);
+  let main = null;
+  // Multi-code brand (e.g. Toshiba = TA|TH|TV): try each code + SKU in Autoline and use the first that exists,
+  // so staff only need the sync tag - no per-product franchise_code is required.
+  if (!key.partNumber && key.multiCodes && key.sku) {
+    for (const code of key.multiCodes) {
+      const cand = code + key.sku;
+      const t = await loadFromRooftop(cand, config.autoline.rooftopId, ctx, base);
+      if (t.down) return skip('Autoline unreachable - Shopify left unchanged');
+      if (t.part && t.part.found) {
+        Object.assign(key, enhanceKey({ partNumber: cand, via: `brand (multi-code ${code})`, code }, v, ctx));
+        if (key.partNumber === cand) main = t; // reuse this load unless enhanceKey turned it into a bundle
+        logger.info('multi_code_resolved', { ...base, vendor: v.product.vendor, used: code, partNumber: key.partNumber });
+        break;
+      }
+    }
+  }
   if (!key.partNumber) {
     logger.skip('franchise_unmapped', { ...base, vendor: v.product.vendor, reason: key.reason });
     report(ctx, 'UNMAPPED', base, key.reason);
@@ -344,7 +368,7 @@ async function processPart(item, state, ctx) {
   snap.keyVia = key.via;
 
   // 3) Main rooftop (price, blockSale, website stock)
-  let main = await loadFromRooftop(key.partNumber, config.autoline.rooftopId, ctx, base);
+  if (!main) main = await loadFromRooftop(key.partNumber, config.autoline.rooftopId, ctx, base);
   if (main.down) return skip('Autoline unreachable - Shopify left unchanged');
   // SKU already carries the franchise code (e.g. Panasonic PANC-K101WTZ): try the SKU as-is
   const skuU = (v.sku || sku).toUpperCase();
