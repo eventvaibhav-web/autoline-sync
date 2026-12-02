@@ -380,6 +380,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- Parts list CSV (for PARTS_SOURCE = csv or csv_tag) ----
+    if (req.method === 'GET' && url.pathname === '/api/parts-list/example') {
+      const csv = [
+        'shopify_sku,autoline_part_number,delivery_only',
+        'UHD65SLEDT,NKUHD65SLEDT,N',
+        'NB202ST,,N',
+        'AC18INOUT,PARTA+PARTB,N',
+      ].join('\r\n') + '\r\n';
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="parts-list-example.csv"', 'Cache-Control': 'no-store', ...SEC_HEADERS });
+      return res.end('﻿' + csv);
+    }
     if (req.method === 'GET' && url.pathname === '/api/parts-list') {
       let count = 0, exists = false, error = null;
       try { count = readPartsList().length; exists = true; } catch (e) { error = e.message; }
