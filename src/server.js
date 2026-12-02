@@ -10,7 +10,8 @@ const shopify = require('./shopify');
 const pickup = require('./pickup');
 const acpairs = require('./acpairs');
 // Dashboard tab names that are also valid URL paths (e.g. /products, /ac) for shareable, refresh-safe links.
-const TAB_PATHS = new Set(['overview', 'products', 'ac', 'reports', 'pickup', 'alerts', 'logs', 'settings', 'users']);
+const TAB_PATHS = new Set(['overview', 'products', 'ac', 'reports', 'pickup', 'alerts', 'logs', 'settings', 'users', 'manual']);
+const MANUAL_DIR = path.join(__dirname, '..', 'manual'); // optional folder for user-manual screenshots, served at /manual/<file>
 const { logger, readLogFile, listLogDates, cleanupOldLogs } = require('./logger');
 const { runSync, isRunning, loadState, readPartsList, listReports, readReport } = require('./sync');
 
@@ -241,8 +242,8 @@ const server = http.createServer(async (req, res) => {
       const state = loadState();
       let list = [];
       let listError = null;
-      if (config.partsSource === 'tag') list = Object.values(state.parts).map((p) => ({ sku: p.sku, partNumber: p.partNumber }));
-      else try { list = readPartsList(); } catch (e) { listError = e.message; }
+      if (config.partsSource === 'csv') { try { list = readPartsList(); } catch (e) { listError = e.message; } }
+      else list = Object.values(state.parts).map((p) => ({ sku: p.sku, partNumber: p.partNumber })); // tag / csv_tag: show synced snapshots
       return send(res, 200, {
         user: me.user === 'admin-token' ? null : me.user, role: me.role, loginOn: loginOn(),
         now: new Date().toISOString(),
@@ -377,6 +378,42 @@ const server = http.createServer(async (req, res) => {
       runSync({ mode: 'manual', trigger: 'dashboard', onlySku: sku }).catch((e) => logger.error('manual_run_crash', { error: e.message }));
       return send(res, 202, { started: true, sku });
     }
+
+    // ---- Parts list CSV (for PARTS_SOURCE = csv or csv_tag) ----
+    if (req.method === 'GET' && url.pathname === '/api/parts-list') {
+      let count = 0, exists = false, error = null;
+      try { count = readPartsList().length; exists = true; } catch (e) { error = e.message; }
+      return send(res, 200, { exists, count, error, name: path.basename(config.sync.partsListFile) });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/parts-list') {
+      let raw = (await readRaw(req)).toString('utf8').replace(/^﻿/, '');
+      const firstLine = (raw.split(/\r?\n/)[0] || '').toLowerCase();
+      if (!firstLine.includes('shopify_sku'))
+        return send(res, 400, { error: 'CSV first line (header) must include "shopify_sku". Columns: shopify_sku[,autoline_part_number][,delivery_only]' });
+      if (!raw.endsWith('\n')) raw += '\n';
+      const tmp = config.sync.partsListFile + '.tmp';
+      fs.writeFileSync(tmp, raw);
+      fs.renameSync(tmp, config.sync.partsListFile);
+      let count = 0; try { count = readPartsList().length; } catch (e) {}
+      logger.info('parts_list_uploaded', { by: me.user, count });
+      return send(res, 200, { ok: true, count });
+    }
+
+    // ---- User manual ----
+    if (req.method === 'GET' && url.pathname === '/api/manual') {
+      return send(res, 200, manualDoc());
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/manual/')) {
+      const name = url.pathname.slice('/manual/'.length);
+      if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|gif|webp|svg)$/i.test(name)) return send(res, 404, { error: 'not found' });
+      const file = path.join(MANUAL_DIR, name);
+      if (!fs.existsSync(file)) return send(res, 404, '', 'text/plain');
+      const ext = name.split('.').pop().toLowerCase();
+      const ct = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }[ext] || 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'no-store', ...SEC_HEADERS });
+      return res.end(fs.readFileSync(file));
+    }
+
     return send(res, 404, { error: 'not found' });
   } catch (e) {
     logger.error('http_error', { path: url.pathname, error: e.message });
@@ -404,4 +441,15 @@ let dashCache = null;
 function dashboardHtml() {
   if (!dashCache || process.env.NODE_ENV !== 'production') dashCache = fs.readFileSync(DASHBOARD_FILE, 'utf8');
   return dashCache;
+}
+
+// ---------- User manual (src/manual.json) ----------
+const MANUAL_FILE = path.join(__dirname, 'manual.json');
+let manualCache = null;
+function manualDoc() {
+  if (!manualCache || process.env.NODE_ENV !== 'production') {
+    try { manualCache = JSON.parse(fs.readFileSync(MANUAL_FILE, 'utf8')); }
+    catch (e) { manualCache = { sections: [{ id: 'error', title: 'Manual', body: '<p>Manual file not found.</p>' }] }; }
+  }
+  return manualCache;
 }

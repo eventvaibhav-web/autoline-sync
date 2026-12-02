@@ -72,8 +72,7 @@ function readPartsList() {
   return items;
 }
 
-async function getPartsList() {
-  if (config.partsSource !== 'tag') return readPartsList();
+async function taggedItems() {
   const rows = await shopify.listTaggedSkus(config.syncTag);
   const seen = new Set();
   const items = [];
@@ -83,6 +82,23 @@ async function getPartsList() {
     items.push({ sku: r.sku, partNumber: null, deliveryOnly: false });
   }
   return items;
+}
+async function getPartsList() {
+  // csv  = parts-list.csv only
+  // tag  = Shopify products with SYNC_TAG only
+  // csv_tag = union: CSV rows first (keep their part number / delivery_only), then tagged SKUs not already in the CSV
+  if (config.partsSource === 'csv') return readPartsList();
+  if (config.partsSource === 'tag') return taggedItems();
+  let csvItems = [];
+  try {
+    csvItems = readPartsList();
+  } catch (e) {
+    logger.warn('parts_csv_missing_union', { error: e.message }); // CSV optional in csv_tag mode
+  }
+  const have = new Set(csvItems.map((i) => i.sku));
+  const union = csvItems.slice();
+  for (const t of await taggedItems()) if (!have.has(t.sku)) union.push(t);
+  return union;
 }
 
 // ---------- Franchise key ----------

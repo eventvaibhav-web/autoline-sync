@@ -241,7 +241,7 @@ const EDITABLE = {
   SYNC_INTERVAL_MINUTES: { type: 'number', group: 'Sync', label: 'Sync every (minutes)', min: 5, max: 1440 },
   RECONCILIATION_TIME: { type: 'time', group: 'Sync', label: 'Nightly reconciliation time (HH:MM, ' },
   CONCURRENCY: { type: 'number', group: 'Sync', label: 'Parallel parts', min: 1, max: 20 },
-  PARTS_SOURCE: { type: 'select', group: 'Parts', label: 'Parts list from', options: { csv: 'parts-list.csv', tag: 'Shopify tag' } },
+  PARTS_SOURCE: { type: 'select', group: 'Parts', label: 'Parts list from', options: { csv: 'CSV file (parts-list.csv)', tag: 'Shopify tag', csv_tag: 'CSV + Shopify tag' } },
   SYNC_TAG: { type: 'text', group: 'Parts', label: 'Sync tag' },
   FRANCHISE_MAP: { type: 'textarea', group: 'Parts', label: 'Franchise codes (Brand=CODE, comma separated)' },
   AUTOLINE_ROOFTOP_ID: { type: 'text', group: 'Autoline', label: 'Main rooftop (price, blockSale)' },
@@ -331,7 +331,7 @@ function validate({ needShopify = true, needServer = false } = {}, cfg = config)
   if (!['franchise', 'sku'].includes(config.partKeyMode)) errs.push('PART_KEY_MODE must be franchise or sku');
   if (!['pair', 'combined', 'both'].includes(config.acMode)) errs.push('AC_MODE must be pair, combined or both');
   if (!['price1', 'price1_special'].includes(config.priceMode)) errs.push('PRICE_MODE must be price1 or price1_special');
-  if (!['csv', 'tag'].includes(config.partsSource)) errs.push('PARTS_SOURCE must be csv or tag');
+  if (!['csv', 'tag', 'csv_tag'].includes(config.partsSource)) errs.push('PARTS_SOURCE must be csv, tag or csv_tag');
   if (!['zero', 'draft'].includes(config.blockSaleAction)) errs.push('BLOCK_SALE_ACTION must be zero or draft');
   if (!['zero', 'deactivate'].includes(config.deliveryOnlyAction)) errs.push('DELIVERY_ONLY_ACTION must be zero or deactivate');
   const locIds = config.locationStockMap.map((x) => x.locationId);
